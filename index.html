@@ -381,6 +381,8 @@ const LV=[{n:'Fácil',tol:70,d:-8},{n:'Normal',tol:45,d:0},{n:'Avançado',tol:30
 const VT={m:[['Baixo','a voz masculina mais grave'],['Barítono','a voz masculina do meio, a mais comum'],['Tenor','a voz masculina mais aguda']],f:[['Contralto','a voz feminina mais grave'],['Mezzo-soprano','a voz feminina do meio, a mais comum'],['Soprano','a voz feminina mais aguda']]};
 const ALT=['grave','média','aguda'];
 const GATE={baixa:.025,normal:.012,alta:.006};
+const IS_PHONE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent));
+const CAN_TAB=!IS_PHONE&&!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia);
 
 /* ---------- memória local ---------- */
 const DEF={best:{},last:{},lvl:{},days:[],voice:'m',prof:null,mode:'repeat',bpm:76,tol:45,sens:'normal',nota:'pt',vol:75,mic:'',onb:false,ex:'voz',auto:true,vox:'.35',fones:true};
@@ -756,14 +758,22 @@ function liveFrame(now){
 }
 async function connectTab(){
   ensureAudio();
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){showCard('tabErr','Este navegador não consegue ouvir outras abas. Use o Chrome ou o Edge no computador.');return}
+  if(!CAN_TAB){showCard('tabErr',{m:IS_PHONE?'No celular, o navegador não deixa um site ouvir o Spotify, o YouTube ou outras abas. Para cantar com suas músicas, abra o app no Chrome do computador.':'Este navegador não consegue ouvir outras abas. Use o Chrome ou o Edge no computador.',n:'sem suporte'});return}
   let st;
-  try{st=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:1,width:{ideal:320}},audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:true},systemAudio:'include',selfBrowserSurface:'exclude',surfaceSwitching:'include',preferCurrentTab:false})}
-  catch(err){showCard(err&&err.name==='NotAllowedError'?'songPick':'tabErr','Não consegui conectar à aba. Tente de novo.');return}
+  const opt={video:{frameRate:1,width:{ideal:320}},audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,suppressLocalAudioPlayback:true},systemAudio:'include',selfBrowserSurface:'exclude',surfaceSwitching:'include',preferCurrentTab:false};
+  try{
+    try{st=await navigator.mediaDevices.getDisplayMedia(opt)}
+    catch(e){if(e&&e.name==='TypeError')st=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});else throw e}
+  }catch(err){
+    const n=(err&&err.name)||'desconhecido',msg=String(err&&err.message||'');
+    if(n==='NotAllowedError'&&!/system|sistema/i.test(msg)){showCard('songPick');set($('#urlTip'),'A conexão foi cancelada. Clique em Conectar de novo e escolha a aba da música.');return}
+    showCard('tabErr',{m:n==='NotAllowedError'||n==='NotReadableError'||n==='AbortError'?'O sistema não deixou o Chrome capturar a aba. No Mac, abra Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela e Áudio do Sistema, ative o Google Chrome e reabra o Chrome. No Windows, feche outros programas que estejam gravando a tela e tente de novo.':'Não consegui conectar à aba. Recarregue a página e tente de novo.',n});
+    return;
+  }
   const at=st.getAudioTracks()[0];
-  if(!at){st.getTracks().forEach(t=>t.stop());showCard('tabErr','Faltou o som. Na janela do Chrome, escolha a aba da música e deixe ligada a opção "Compartilhar áudio da guia".');return}
+  if(!at){st.getTracks().forEach(t=>t.stop());showCard('tabErr',{m:'Faltou o som. Na janela do Chrome, abra a guia "Guia do Chrome", escolha a aba da música e deixe ligada a opção "Compartilhar áudio da guia". Janela ou tela inteira não enviam o som no Mac.',n:'sem áudio'});return}
   if(tab)disconnectTab(true);
-  const cfg=at.getSettings?at.getSettings():{},t={stream:st,suppressed:cfg.suppressLocalAudioPlayback===true,chain:null};
+  const cfg=at.getSettings?at.getSettings():{},t={stream:st,suppressed:cfg.suppressLocalAudioPlayback===true,chain:null,since:ac.currentTime,heard:0};
   t.src=ac.createMediaStreamSource(new MediaStream([at]));t.tap=ac.createGain();t.src.connect(t.tap);
   t.sp=ac.createChannelSplitter(2);t.anL=ac.createAnalyser();t.anR=ac.createAnalyser();t.anL.fftSize=4096;t.anR.fftSize=4096;
   t.tap.connect(t.sp);t.sp.connect(t.anL,0);t.sp.connect(t.anR,1);t.A=liveSetup(ac.sampleRate);
@@ -944,7 +954,7 @@ ${s===2?'<div class="rng"><div><small>Mais grave</small><b id="rLo">—</b></div
 <div class="acts"><button type="button" class="btn pri" data-act="warm">Começar o aquecimento</button><button type="button" class="btn sec" data-act="voice-redo">Refazer</button></div>`,
   blocked:b=>`<h2>Abra fora desta janela</h2><p>${b==='frame'?MSG_FRAME:MSG_INSECURE}</p><p class="fine">Enquanto isso, você pode clicar nas teclas à esquerda para ouvir as notas e explorar a trilha.</p>`,
   voiceFail:()=>`<h2>Não consegui ouvir bem</h2><p>Tente de novo num lugar mais silencioso, falando e cantando um pouco mais perto do microfone.</p><div class="acts"><button type="button" class="btn pri" data-act="voice-redo">Tentar de novo</button><button type="button" class="btn sec" data-act="settings">Escolher microfone</button></div>`,
-  songPick:()=>`<h2>Cante com a sua música</h2><p>Funciona com Spotify, YouTube, Deezer ou qualquer site que toque música no Chrome.</p>
+  songPick:()=>!CAN_TAB?`<h2>Cante com a sua música</h2><p>No celular, o navegador não deixa um site ouvir o Spotify ou o YouTube. Para cantar com as músicas desses apps, abra este mesmo endereço no Chrome do computador.</p><div class="acts"><button type="button" class="btn pri big" data-act="pick-song">${ICON.music}Usar um arquivo de música</button></div><p class="fine">Vale MP3, M4A, WAV ou OGG salvo no aparelho. Tudo acontece aqui, nada é enviado.</p>`:`<h2>Cante com a sua música</h2><p>Funciona com Spotify, YouTube, Deezer ou qualquer site que toque música no Chrome.</p>
 <ol class="steps"><li><b>Abra a música em outra aba.</b> Se quiser, cole o link aqui:<div class="linkrow"><input id="songUrl" type="url" inputmode="url" placeholder="Link do Spotify ou YouTube" aria-label="Link da música"><button type="button" class="btn sec" data-act="open-url">Abrir</button></div><span class="fine" id="urlTip" aria-live="polite"></span></li>
 <li><b>Conecte a aba.</b> Na janela do Chrome, escolha a aba da música e deixe ligado "Compartilhar áudio da guia".</li>
 <li><b>Dê play e cante.</b> O app separa a voz do cantor e compara com a sua.</li></ol>
@@ -953,12 +963,12 @@ ${s===2?'<div class="rng"><div><small>Mais grave</small><b id="rLo">—</b></div
   tabReady:()=>{
     const vx=String(store.vox),fo=store.fones;
     return`<h2>Aba conectada</h2><p>Dê play na música na outra aba e aperte Começar a cantar. A melodia do cantor vai aparecendo no palco enquanto a música toca.</p>
-<div class="chk"><span class="fine" style="margin:0;white-space:nowrap">Som da aba</span><span class="lv big"><i id="tabLvl"></i></span></div>
+<div class="chk"><span class="fine" style="margin:0;white-space:nowrap">Som da aba</span><span class="lv big"><i id="tabLvl"></i></span></div><p class="fine" id="tabTip" aria-live="polite">Dê play: a barra deve se mexer com a música.</p>
 <div class="opt"><span class="lbl" id="voxL">Voz do cantor</span>${tab&&tab.suppressed?`<div class="seg" data-seg="vox" role="group" aria-labelledby="voxL"><button type="button" data-v="1" aria-pressed="${vx==='1'}">Normal</button><button type="button" data-v=".35" aria-pressed="${vx==='.35'}">Baixa</button><button type="button" data-v="0" aria-pressed="${vx==='0'}">Sem</button></div>`:'<p class="fine">Este Chrome não deixa o app controlar o som da outra aba, então a música toca normal por lá. Atualizar o Chrome libera essa opção.</p>'}</div>
 <div class="opt"><span class="lbl" id="fonL">Você está de fones?</span><div class="seg" data-seg="fones" role="group" aria-labelledby="fonL"><button type="button" data-v="1" aria-pressed="${fo}">Sim</button><button type="button" data-v="0" aria-pressed="${!fo}">Não</button></div><p class="fine">${fo?'Ótimo: assim o microfone ouve só você.':'Sem fones, o app usa o cancelamento de eco do navegador para separar você da música. Deixe o volume moderado.'}</p></div>
 <div class="acts"><button type="button" class="btn pri big" data-act="start">${ICON.play}Começar a cantar</button></div><div class="acts" style="margin-top:6px"><button type="button" class="btn link" data-act="disconnect">Desconectar e trocar de música</button></div>`;
   },
-  tabErr:m=>`<h2>A aba não conectou</h2><p>${m}</p><div class="acts"><button type="button" class="btn pri" data-act="tab">Tentar de novo</button><button type="button" class="btn sec" data-act="song-home">Voltar</button></div>`,
+  tabErr:e=>`<h2>${e.n==='sem suporte'?'Não dá para conectar aqui':'A aba não conectou'}</h2><p>${e.m}</p><div class="acts">${CAN_TAB?'<button type="button" class="btn pri" data-act="tab">Tentar de novo</button>':''}<button type="button" class="btn ${CAN_TAB?'sec':'pri'}" data-act="pick-song">Usar um arquivo de música</button></div><p class="fine">Código: ${esc(e.n)}</p>`,
   songAn:()=>`<h2>Preparando a música</h2><p id="anTxt">Abrindo a música…</p><div class="bar2"><i id="anBar"></i></div><p class="fine">O app está separando a voz do cantor do resto da música para saber o que você deve cantar.</p>`,
   songReady:()=>{
     const vx=String(store.vox),fo=store.fones;
@@ -1210,7 +1220,7 @@ function frame(){
   if(K==='voice'){voiceTick(now,dt);if(!run)return}
   if((K==='free'||K==='voice'||(!run&&!pv&&!spv&&!review))&&cur.m!==null)viewC+=(cur.m-viewC)*.04;
   if(micOn){const h={t:now,m:dm,in:inT};hist.push(h);while(hist.length&&hist[0].t<now-8)hist.shift();if(ex||sg||lv)run.hist.push(h)}
-  if(cardState==='tabReady'&&tab&&!run){tab.anL.getFloatTimeDomainData(tab.A.L);let e=0;for(let i=0;i<tab.A.N;i+=8)e+=tab.A.L[i]*tab.A.L[i];const li=$('#tabLvl');if(li)li.style.width=Math.min(100,Math.sqrt(e/(tab.A.N/8))*500)+'%'}
+  if(cardState==='tabReady'&&tab&&!run){tab.anL.getFloatTimeDomainData(tab.A.L);let e=0;for(let i=0;i<tab.A.N;i+=8)e+=tab.A.L[i]*tab.A.L[i];const lvv=Math.sqrt(e/(tab.A.N/8)),li=$('#tabLvl');if(li)li.style.width=Math.min(100,lvv*500)+'%';if(lvv>.003)tab.heard=now;const tt=$('#tabTip');if(tt)set(tt,tab.heard?'Som chegando. Pode começar.':now-tab.since>12?'Ainda sem som. Confira se a música está tocando na aba escolhida. Se estiver e a barra não mexer, o site pode estar protegendo o áudio: tente pelo YouTube.':'Dê play: a barra deve se mexer com a música.')}
 
   /* painel de afinação */
   const hm=tg?tg.m:(sg||lv)&&ref?ref:pv?prev.first:null;
